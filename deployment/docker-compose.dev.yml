@@ -1,0 +1,132 @@
+# Development Docker Compose Configuration
+# For local development with hot reloading
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: pandadoc_postgres_dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pandadoc_dev
+      POSTGRES_USER: pandadoc_dev
+      POSTGRES_PASSWORD: dev_password_123
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - pandadoc_dev_network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: pandadoc_redis_dev
+    restart: unless-stopped
+    command: redis-server --maxmemory 50mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    networks:
+      - pandadoc_dev_network
+
+  # NestJS API Backend (Development mode with hot reload)
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      target: development
+    container_name: pandadoc_api_dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://pandadoc_dev:dev_password_123@postgres:5432/pandadoc_dev
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      JWT_EXPIRES_IN: 24h
+      FILE_STORAGE_PATH: /app/storage
+      API_URL: http://localhost:3001
+      FRONTEND_URL: http://localhost:3000
+
+      # Development email (logs to console)
+      SMTP_HOST: mailhog
+      SMTP_PORT: 1025
+      SMTP_FROM_EMAIL: dev@pandadoc.local
+    volumes:
+      - ../backend:/app
+      - /app/node_modules
+      - storage_dev_data:/app/storage
+      - ./logs:/app/logs
+    ports:
+      - "3001:3001"
+      - "9229:9229"  # Node debugger port
+    command: npm run start:dev
+    depends_on:
+      - postgres
+      - redis
+      - mailhog
+    networks:
+      - pandadoc_dev_network
+
+  # Next.js Frontend (Development mode with hot reload)
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      target: development
+    container_name: pandadoc_frontend_dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+      NEXT_PUBLIC_WS_URL: ws://localhost:3001
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+      - /app/.next
+    ports:
+      - "3000:3000"
+    command: npm run dev
+    depends_on:
+      - api
+    networks:
+      - pandadoc_dev_network
+
+  # MailHog (Email testing)
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: pandadoc_mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    networks:
+      - pandadoc_dev_network
+
+  # pgAdmin (Database management)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pandadoc_pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@pandadoc.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    volumes:
+      - pgadmin_dev_data:/var/lib/pgadmin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - pandadoc_dev_network
+
+volumes:
+  postgres_dev_data:
+  storage_dev_data:
+  pgadmin_dev_data:
+
+networks:
+  pandadoc_dev_network:
+    driver: bridge
